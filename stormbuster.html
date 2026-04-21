@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StormBuster — Weather Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;400;500;600;700&family=Exo+2:wght@200;300;400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: rgba(8,14,26,0.92);
+    --border: rgba(64,180,255,0.18);
+    --accent: #40b4ff;
+    --accent2: #00ffc8;
+    --accent3: #ff6b35;
+    --warn: #ffcf40;
+    --text: #cde4f7;
+    --muted: #5a7a99;
+    --red: #ff3b5c;
+    --font-mono: 'Share Tech Mono', monospace;
+    --font-ui: 'Rajdhani', sans-serif;
+    --font-label: 'Exo 2', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-ui); overflow: hidden; height: 100vh; width: 100vw; }
+
+  /* ── MAP CANVAS ── */
+  #mapCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #windCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0.85; }
+  #overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  /* ── SCANLINE OVERLAY ── */
+  .scanlines {
+    position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px);
+  }
+  .vignette {
+    position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.65) 100%);
+  }
+
+  /* ── TOP BAR ── */
+  .topbar {
+    position: absolute; top: 0; left: 0; right: 0; height: 48px;
+    background: linear-gradient(180deg, rgba(4,10,20,0.98) 0%, rgba(4,10,20,0.6) 100%);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 0; z-index: 100; backdrop-filter: blur(8px);
+  }
+  .logo {
+    padding: 0 20px; height: 100%; display: flex; align-items: center; gap: 8px;
+    border-right: 1px solid var(--border);
+  }
+  .logo-icon { font-size: 22px; filter: drop-shadow(0 0 8px var(--accent)); }
+  .logo-text { font-family: var(--font-ui); font-weight: 700; font-size: 16px; letter-spacing: 3px; color: #fff; }
+  .logo-text span { color: var(--accent); }
+
+  .topbar-center { flex: 1; display: flex; align-items: center; justify-content: center; gap: 32px; }
+  .model-tag {
+    font-family: var(--font-mono); font-size: 11px; color: var(--accent2);
+    border: 1px solid rgba(0,255,200,0.2); padding: 3px 10px; border-radius: 2px;
+    background: rgba(0,255,200,0.04);
+  }
+  .run-time { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+  .run-time b { color: var(--text); }
+
+  .topbar-right { display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .live-badge {
+    display: flex; align-items: center; gap: 6px; font-family: var(--font-mono);
+    font-size: 10px; letter-spacing: 1px; color: var(--accent2);
+  }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent2); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(0,255,200,0.6)} 50%{opacity:0.6;box-shadow:0 0 0 4px rgba(0,255,200,0)} }
+
+  .refresh-btn {
+    background: none; border: 1px solid var(--border); color: var(--muted); font-family: var(--font-mono);
+    font-size: 10px; padding: 4px 10px; cursor: pointer; border-radius: 2px; transition: all 0.2s; letter-spacing: 1px;
+  }
+  .refresh-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(64,180,255,0.06); }
+  .refresh-btn.spinning { animation: spin 0.8s linear; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── LEFT PANEL ── */
+  .left-panel {
+    position: absolute; top: 58px; left: 12px; bottom: 100px;
+    width: 220px; z-index: 50;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .panel-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 4px; backdrop-filter: blur(12px);
+    overflow: hidden;
+  }
+  .panel-header {
+    padding: 8px 12px; font-family: var(--font-mono); font-size: 10px;
+    letter-spacing: 2px; color: var(--muted); text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .panel-header::before { content: ''; width: 3px; height: 3px; background: var(--accent); border-radius: 50%; }
+
+  /* Layer Toggles */
+  .layer-list { padding: 8px 0; }
+  .layer-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 12px; cursor: pointer; transition: background 0.15s;
+    border-bottom: 1px solid rgba(64,180,255,0.05);
+  }
+  .layer-item:last-child { border-bottom: none; }
+  .layer-item:hover { background: rgba(64,180,255,0.05); }
+  .layer-info { display: flex; align-items: center; gap: 8px; }
+  .layer-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+  .layer-name { font-family: var(--font-label); font-size: 13px; font-weight: 400; color: var(--text); }
+  .layer-unit { font-family: var(--font-mono); font-size: 9px; color: var(--muted); margin-top: 1px; }
+
+  .toggle {
+    width: 32px; height: 16px; border-radius: 8px; background: rgba(64,180,255,0.1);
+    border: 1px solid var(--border); position: relative; cursor: pointer; transition: all 0.2s;
+    flex-shrink: 0;
+  }
+  .toggle.on { background: rgba(64,180,255,0.25); border-color: var(--accent); }
+  .toggle::after {
+    content: ''; position: absolute; top: 2px; left: 2px;
+    width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: all 0.2s;
+  }
+  .toggle.on::after { left: 18px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+
+  /* Model Selector */
+  .model-select-wrap { padding: 10px 12px; }
+  .styled-select {
+    width: 100%; background: rgba(64,180,255,0.04); border: 1px solid var(--border);
+    color: var(--text); font-family: var(--font-mono); font-size: 11px;
+    padding: 6px 10px; border-radius: 2px; appearance: none; cursor: pointer; outline: none;
+  }
+  .styled-select:focus { border-color: var(--accent); }
+  .styled-select option { background: #0a1628; }
+
+  /* Opacity Slider */
+  .opacity-row { padding: 6px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .opacity-label { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+  input[type=range] {
+    width: 100%; height: 3px; accent-color: var(--accent); background: rgba(64,180,255,0.12);
+    border-radius: 2px; outline: none; cursor: pointer;
+  }
+
+  /* Cursor Readout */
+  .readout-card { padding: 10px 12px; }
+  .readout-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  .readout-label { font-family: var(--font-mono); font-size: 9px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; }
+  .readout-val { font-family: var(--font-mono); font-size: 13px; color: var(--accent2); }
+  .readout-val.warn { color: var(--warn); }
+  .readout-val.danger { color: var(--red); }
+  .coord-display { font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-top: 4px; }
+
+  /* ── RIGHT PANEL ── */
+  .right-panel {
+    position: absolute; top: 58px; right: 12px;
+    width: 200px; z-index: 50;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+
+  /* Legend */
+  .legend-bar { padding: 10px 12px; }
+  .legend-gradient {
+    height: 10px; border-radius: 2px; margin: 6px 0 4px;
+    background: linear-gradient(90deg, #0a1640, #1455a0, #1e88e5, #43c8f5, #a5f3fc, #fffde7, #ffd54f, #ff6d00, #c62828);
+  }
+  .legend-ticks { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .legend-title { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 1px; }
+
+  .precip-bar {
+    background: linear-gradient(90deg, rgba(0,120,255,0), rgba(0,120,255,0.4), rgba(0,255,200,0.6), #ff6b35, #ff3b5c);
+  }
+  .wind-bar {
+    background: linear-gradient(90deg, rgba(255,255,255,0.05), rgba(100,200,255,0.3), rgba(64,180,255,0.7), rgba(0,255,200,0.9), #ffcf40, #ff3b5c);
+  }
+
+  /* Intensity Gauge */
+  .gauge-wrap { padding: 10px 12px; }
+  .gauge-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 1px; margin-bottom: 6px; }
+  .gauge-bars { display: flex; flex-direction: column; gap: 3px; }
+  .gauge-row { display: flex; align-items: center; gap: 6px; }
+  .gauge-name { font-family: var(--font-mono); font-size: 9px; color: var(--muted); width: 32px; }
+  .gauge-track { flex: 1; height: 4px; background: rgba(255,255,255,0.05); border-radius: 2px; overflow: hidden; }
+  .gauge-fill { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
+  .gauge-num { font-family: var(--font-mono); font-size: 9px; color: var(--text); width: 28px; text-align: right; }
+
+  /* Alert box */
+  .alert-box { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .alert-item {
+    display: flex; align-items: center; gap: 6px;
+    font-family: var(--font-mono); font-size: 10px; padding: 4px 6px;
+    border-radius: 2px; border-left: 2px solid transparent;
+  }
+  .alert-item.warn { color: var(--warn); border-color: var(--warn); background: rgba(255,207,64,0.05); }
+  .alert-item.info { color: var(--accent); border-color: var(--accent); background: rgba(64,180,255,0.05); }
+  .alert-item.clear { color: var(--accent2); border-color: var(--accent2); background: rgba(0,255,200,0.04); }
+  .alert-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+  /* ── TIMELINE BOTTOM ── */
+  .timeline-bar {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 90px;
+    background: linear-gradient(0deg, rgba(4,10,20,0.98) 0%, rgba(4,10,20,0.7) 100%);
+    border-top: 1px solid var(--border); z-index: 100;
+    display: flex; flex-direction: column; padding: 0 20px;
+    backdrop-filter: blur(10px);
+  }
+  .timeline-top { display: flex; align-items: center; gap: 20px; padding: 8px 0 4px; }
+  .timeline-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 2px; color: var(--muted); }
+  .current-time { font-family: var(--font-mono); font-size: 13px; color: var(--accent); flex: 1; }
+  .play-controls { display: flex; align-items: center; gap: 8px; }
+  .ctrl-btn {
+    width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border);
+    background: rgba(64,180,255,0.06); color: var(--muted); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; font-size: 10px;
+    transition: all 0.2s;
+  }
+  .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(64,180,255,0.12); }
+  .ctrl-btn.play-btn {
+    width: 34px; height: 34px; border-color: var(--accent); color: var(--accent);
+    background: rgba(64,180,255,0.1);
+  }
+  .ctrl-btn.play-btn:hover { background: rgba(64,180,255,0.2); box-shadow: 0 0 12px rgba(64,180,255,0.3); }
+  .ctrl-btn.active { background: rgba(64,180,255,0.18); border-color: var(--accent); color: var(--accent); }
+
+  .speed-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+  .speed-val { font-family: var(--font-mono); font-size: 11px; color: var(--accent2); }
+
+  .scrubber-wrap { position: relative; margin-bottom: 8px; }
+  .scrubber-track {
+    width: 100%; height: 4px; background: rgba(64,180,255,0.1);
+    border-radius: 2px; position: relative; cursor: pointer;
+  }
+  .scrubber-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; }
+  .scrubber-thumb {
+    position: absolute; top: 50%; transform: translate(-50%,-50%);
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--accent);
+    box-shadow: 0 0 10px var(--accent); cursor: grab; transition: left 0.3s;
+  }
+  .scrubber-ticks { display: flex; justify-content: space-between; margin-top: 6px; }
+  .scrubber-tick { font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
+  .scrubber-tick.active { color: var(--accent); }
+
+  input[type=range].scrubber {
+    width: 100%; height: 4px; background: transparent; position: absolute;
+    top: 0; left: 0; opacity: 0; cursor: pointer; z-index: 10;
+  }
+
+  /* ── COORD OVERLAY ── */
+  .coord-overlay {
+    position: absolute; bottom: 100px; right: 16px;
+    font-family: var(--font-mono); font-size: 10px; color: var(--muted);
+    z-index: 50; text-align: right; letter-spacing: 0.5px;
+  }
+
+  /* Loading spinner */
+  .loading-overlay {
+    position: absolute; inset: 0; background: rgba(7,11,18,0.85);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 200; transition: opacity 0.5s;
+  }
+  .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+  .spinner {
+    width: 48px; height: 48px; border: 2px solid rgba(64,180,255,0.1);
+    border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;
+    margin-bottom: 16px;
+  }
+  .loading-text { font-family: var(--font-mono); font-size: 12px; color: var(--muted); letter-spacing: 2px; }
+  .loading-sub { font-family: var(--font-mono); font-size: 10px; color: rgba(90,122,153,0.6); margin-top: 4px; letter-spacing: 1px; }
+
+  /* Tooltip */
+  .map-tooltip {
+    position: absolute; pointer-events: none; z-index: 80;
+    background: rgba(4,10,20,0.95); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px;
+    color: var(--text); backdrop-filter: blur(8px); display: none;
+    min-width: 160px;
+  }
+  .tooltip-coord { color: var(--accent); font-size: 12px; margin-bottom: 4px; }
+  .tooltip-row { display: flex; justify-content: space-between; gap: 16px; }
+  .tooltip-key { color: var(--muted); font-size: 10px; }
+  .tooltip-val { color: var(--accent2); }
+  .tooltip-val.hot { color: var(--accent3); }
+
+  /* Update flash */
+  .update-flash {
+    position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,255,200,0.1); border: 1px solid var(--accent2);
+    font-family: var(--font-mono); font-size: 10px; color: var(--accent2);
+    padding: 5px 16px; border-radius: 2px; z-index: 150;
+    letter-spacing: 1px; opacity: 0; transition: opacity 0.4s; pointer-events: none;
+  }
+  .update-flash.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- CANVASES -->
+<canvas id="mapCanvas"></canvas>
+<canvas id="windCanvas"></canvas>
+<canvas id="overlayCanvas"></canvas>
+<div class="scanlines"></div>
+<div class="vignette"></div>
+
+<!-- LOADING -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div class="loading-text">INITIALIZING STORMBUSTER</div>
+  <div class="loading-sub" id="loadingStatus">LOADING WEATHER MODEL DATA...</div>
+</div>
+
+<!-- UPDATE FLASH -->
+<div class="update-flash" id="updateFlash">⟳ MODEL DATA UPDATED</div>
+
+<!-- TOP BAR -->
+<div class="topbar">
+  <div class="logo">
+    <span class="logo-icon">⛈</span>
+    <span class="logo-text">STORM<span>BUSTER</span></span>
+  </div>
+  <div class="topbar-center">
+    <span class="model-tag" id="modelTag">MODEL: GFS-0.25°</span>
+    <span class="run-time">RUN: <b id="runTime">00Z (UTC)</b></span>
+    <span class="run-time" id="validTime">VALID: <b>21 APRIL 2026 00:00Z</b></span>
+  </div>
+  <div class="topbar-right">
+    <div class="live-badge"><div class="live-dot"></div> AUTO-UPDATE</div>
+    <button class="refresh-btn" id="refreshBtn" onclick="triggerRefresh()">↻ REFRESH</button>
+  </div>
+</div>
+
+<!-- LEFT PANEL -->
+<div class="left-panel">
+  <div class="panel-card">
+    <div class="panel-header">LAYERS</div>
+    <div class="layer-list" id="layerList">
+      <div class="layer-item" onclick="toggleLayer('wind')">
+        <div class="layer-info">
+          <div class="layer-swatch" style="background: linear-gradient(135deg, #40b4ff, #00ffc8)"></div>
+          <div>
+            <div class="layer-name">Wind Flow</div>
+            <div class="layer-unit">m/s · particles</div>
+          </div>
+        </div>
+        <div class="toggle on" id="toggle-wind"></div>
+      </div>
+      <div class="layer-item" onclick="toggleLayer('precip')">
+        <div class="layer-info">
+          <div class="layer-swatch" style="background: linear-gradient(135deg, #1e88e5, #00ffc8)"></div>
+          <div>
+            <div class="layer-name">Precipitation</div>
+            <div class="layer-unit">mm/hr · heatmap</div>
+          </div>
+        </div>
+        <div class="toggle on" id="toggle-precip"></div>
+      </div>
+      <div class="layer-item" onclick="toggleLayer('pressure')">
+        <div class="layer-info">
+          <div class="layer-swatch" style="background: rgba(255,207,64,0.6); border: 1px solid #ffcf40"></div>
+          <div>
+            <div class="layer-name">Pressure</div>
+            <div class="layer-unit">hPa · isobars</div>
+          </div>
+        </div>
+        <div class="toggle on" id="toggle-pressure"></div>
+      </div>
+      <div class="layer-item" onclick="toggleLayer('temp')">
+        <div class="layer-info">
+          <div class="layer-swatch" style="background: linear-gradient(135deg, #1e88e5, #ff6d00)"></div>
+          <div>
+            <div class="layer-name">Temperature</div>
+            <div class="layer-unit">°C · gradient</div>
+          </div>
+        </div>
+        <div class="toggle" id="toggle-temp"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-header">MODEL</div>
+    <div class="model-select-wrap">
+      <select class="styled-select" id="modelSelect" onchange="switchModel(this.value)">
+        <option value="gfs">GFS — 0.25°</option>
+        <option value="ecmwf">ECMWF — 0.1°</option>
+        <option value="icon">ICON-D2 — 2km</option>
+        <option value="nam">NAM — 3km</option>
+        <option value="hrrr">HRRR — 3km</option>
+      </select>
+    </div>
+    <div class="opacity-row">
+      <div class="opacity-label"><span>OPACITY</span><span id="opacityVal">0.8</span></div>
+      <input type="range" min="0" max="1" step="0.05" value="0.8" oninput="setOpacity(this.value)">
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-header">CURSOR DATA</div>
+    <div class="readout-card" id="readoutCard">
+      <div class="readout-row">
+        <span class="readout-label">WIND</span>
+        <span class="readout-val" id="r-wind">— m/s</span>
+      </div>
+      <div class="readout-row">
+        <span class="readout-label">PRECIP</span>
+        <span class="readout-val" id="r-precip">— mm/hr</span>
+      </div>
+      <div class="readout-row">
+        <span class="readout-label">TEMP</span>
+        <span class="readout-val" id="r-temp">—°C</span>
+      </div>
+      <div class="readout-row">
+        <span class="readout-label">PRESSURE</span>
+        <span class="readout-val" id="r-pressure">— hPa</span>
+      </div>
+      <div class="coord-display" id="cursorCoord">Move cursor over map</div>
+    </div>
+  </div>
+</div>
+
+<!-- RIGHT PANEL -->
+<div class="right-panel">
+  <div class="panel-card">
+    <div class="panel-header">LEGEND</div>
+    <div class="legend-bar">
+      <div class="legend-title" id="legendTitle">TEMPERATURE (°C)</div>
+      <div class="legend-gradient" id="legendGrad"></div>
+      <div class="legend-ticks" id="legendTicks">
+        <span>-20</span><span>0</span><span>+20</span><span>+40</span>
+      </div>
+    </div>
+    <div class="legend-bar" style="padding-top:0">
+      <div class="legend-title">PRECIPITATION (mm/hr)</div>
+      <div class="legend-gradient precip-bar"></div>
+      <div class="legend-ticks"><span>0</span><span>2</span><span>10</span><span>50</span></div>
+    </div>
+    <div class="legend-bar" style="padding-top:0">
+      <div class="legend-title">WIND SPEED (m/s)</div>
+      <div class="legend-gradient wind-bar"></div>
+      <div class="legend-ticks"><span>0</span><span>10</span><span>25</span><span>50+</span></div>
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-header">INTENSITY</div>
+    <div class="gauge-wrap">
+      <div class="gauge-bars" id="gaugeDisplay">
+        <div class="gauge-row">
+          <div class="gauge-name">WIND</div>
+          <div class="gauge-track"><div class="gauge-fill" id="g-wind" style="background:var(--accent);width:45%"></div></div>
+          <div class="gauge-num" id="gn-wind">18</div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-name">RAIN</div>
+          <div class="gauge-track"><div class="gauge-fill" id="g-precip" style="background:var(--accent2);width:30%"></div></div>
+          <div class="gauge-num" id="gn-precip">12</div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-name">TEMP</div>
+          <div class="gauge-track"><div class="gauge-fill" id="g-temp" style="background:#ff6b35;width:60%"></div></div>
+          <div class="gauge-num" id="gn-temp">24°</div>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge-name">PRES</div>
+          <div class="gauge-track"><div class="gauge-fill" id="g-pres" style="background:var(--warn);width:55%"></div></div>
+          <div class="gauge-num" id="gn-pres">1008</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <div class="panel-header">ALERTS</div>
+    <div class="alert-box" id="alertBox">
+      <div class="alert-item warn"><div class="alert-dot"></div>Strong wind 24+ m/s</div>
+      <div class="alert-item warn"><div class="alert-dot"></div>Heavy precip band</div>
+      <div class="alert-item info"><div class="alert-dot"></div>Low pressure core</div>
+      <div class="alert-item clear"><div class="alert-dot"></div>Visibility OK</div>
+    </div>
+  </div>
+</div>
+
+<!-- TOOLTIP -->
+<div class="map-tooltip" id="mapTooltip">
+  <div class="tooltip-coord" id="tt-coord">44.0°N 15.5°E</div>
+  <div class="tooltip-row"><span class="tooltip-key">WIND</span><span class="tooltip-val" id="tt-wind">—</span></div>
+  <div class="tooltip-row"><span class="tooltip-key">PRECIP</span><span class="tooltip-val" id="tt-precip">—</span></div>
+  <div class="tooltip-row"><span class="tooltip-key">TEMP</span><span class="tooltip-val" id="tt-temp">—</span></div>
+  <div class="tooltip-row"><span class="tooltip-key">PRESSURE</span><span class="tooltip-val" id="tt-pres">—</span></div>
+</div>
+
+<!-- COORD OVERLAY -->
+<div class="coord-overlay" id="coordOverlay">
+  <div id="scaleBar">SCALE: 20 km</div>
+</div>
+
+<!-- TIMELINE -->
+<div class="timeline-bar">
+  <div class="timeline-top">
+    <span class="timeline-label">FORECAST</span>
+    <span class="current-time" id="timeDisplay">APR 21, 2026 — 00:00 UTC</span>
+    <div class="play-controls">
+      <button class="ctrl-btn" onclick="stepTime(-1)" title="Previous">◀◀</button>
+      <button class="ctrl-btn play-btn" id="playBtn" onclick="togglePlay()">▶</button>
+      <button class="ctrl-btn" onclick="stepTime(1)" title="Next">▶▶</button>
+      <span class="speed-label">SPD</span>
+      <span class="speed-val" id="speedLabel">1×</span>
+      <button class="ctrl-btn" onclick="cycleSpeed()" style="font-size:9px">⚡</button>
+    </div>
+  </div>
+  <div class="scrubber-wrap">
+    <div class="scrubber-track" id="scrubberTrack" onclick="handleScrubClick(event)">
+      <div class="scrubber-fill" id="scrubberFill" style="width:0%"></div>
+      <div class="scrubber-thumb" id="scrubberThumb" style="left:0%"></div>
+    </div>
+    <div class="scrubber-ticks" id="scrubberTicks"></div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════
+//  STORMBUSTER — Interactive Weather Prototype
+//  Self-contained, canvas-rendered, mock-data
+// ══════════════════════════════════════════════
+
+const mapCanvas = document.getElementById('mapCanvas');
+const windCanvas = document.getElementById('windCanvas');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const mCtx = mapCanvas.getContext('2d');
+const wCtx = windCanvas.getContext('2d');
+const oCtx = overlayCanvas.getContext('2d');
+
+// ─── State ───────────────────────────────────
+const state = {
+  playing: false,
+  step: 0,
+  totalSteps: 48,
+  speed: 1,
+  layers: { wind: true, precip: true, pressure: true, temp: false },
+  opacity: 0.8,
+  model: 'gfs',
+  mouseX: -1, mouseY: -1,
+  particles: [],
+  baseTime: new Date('2026-04-21T00:00:00Z'),
+  lastAutoUpdate: Date.now(),
+  autoUpdateInterval: 60000 * 5, // 5min sim
+  zoom: 1, panX: 0, panY: 0,
+  dragging: false, lastDragX: 0, lastDragY: 0,
+  animFrame: null,
+};
+
+// ─── Map Viewport ────────────────────────────
+// We're rendering a stylized dark ocean/land map of the Adriatic + Mediterranean region
+const MAP = {
+  cx: 0, cy: 0, // center lon/lat
+  minLon: -10, maxLon: 45, minLat: 25, maxLat: 55,
+};
+
+// ─── Geo helpers ─────────────────────────────
+function lonLatToXY(lon, lat) {
+  const W = mapCanvas.width, H = mapCanvas.height;
+  const cx = W / 2 + state.panX, cy = H / 2 + state.panY;
+  const scaleX = (W / (MAP.maxLon - MAP.minLon)) * state.zoom;
+  const scaleY = (H / (MAP.maxLat - MAP.minLat)) * state.zoom;
+  const x = cx + (lon - (MAP.minLon + MAP.maxLon) / 2) * scaleX;
+  const y = cy - (lat - (MAP.minLat + MAP.maxLat) / 2) * scaleY;
+  return { x, y };
+}
+function xyToLonLat(x, y) {
+  const W = mapCanvas.width, H = mapCanvas.height;
+  const cx = W / 2 + state.panX, cy = H / 2 + state.panY;
+  const scaleX = (W / (MAP.maxLon - MAP.minLon)) * state.zoom;
+  const scaleY = (H / (MAP.maxLat - MAP.minLat)) * state.zoom;
+  const lon = (x - cx) / scaleX + (MAP.minLon + MAP.maxLon) / 2;
+  const lat = (cy - y) / scaleY + (MAP.minLat + MAP.maxLat) / 2;
+  return { lon: lon.toFixed(3), lat: lat.toFixed(3) };
+}
+
+// ─── Mock Weather Data ───────────────────────
+function noise(x, y, seed = 0) {
+  const s = Math.sin(x * 12.9898 + y * 78.233 + seed) * 43758.5453123;
+  return s - Math.floor(s);
+}
+function smoothNoise(x, y, seed = 0) {
+  let v = 0;
+  v += noise(x * 0.8, y * 0.8, seed) * 0.5;
+  v += noise(x * 2.0, y * 2.0, seed + 1) * 0.3;
+  v += noise(x * 4.5, y * 4.5, seed + 2) * 0.2;
+  return v;
+}
+
+function getWeather(lon, lat, step) {
+  const t = step / 48;
+  // Storm system drifting eastward
+  const stormLon = -5 + t * 40;
+  const stormLat = 42 + Math.sin(t * Math.PI) * 5;
+  const dist = Math.sqrt((lon - stormLon) ** 2 + (lat - stormLat) ** 2);
+  const stormIntensity = Math.max(0, 1 - dist / 18);
+
+  const base = smoothNoise(lon * 0.05, lat * 0.05, step * 0.3);
+  const wind = 5 + base * 20 + stormIntensity * 35;
+  const precip = stormIntensity * stormIntensity * 50 + base * base * 10;
+  const temp = 24 - (lat - 35) * 0.8 + Math.sin(t * Math.PI * 2) * 3 + base * 4;
+  const pressure = 1013 - stormIntensity * 40 + base * 8;
+  const windDir = Math.atan2(lat - stormLat, lon - stormLon) + Math.PI + base * 1.5;
+
+  return { wind, precip, temp, pressure, windDir };
+}
+
+// ─── Draw Stylized Map ───────────────────────
+function drawMap() {
+  const W = mapCanvas.width, H = mapCanvas.height;
+  mCtx.clearRect(0, 0, W, H);
+
+  // Ocean
+  const oceanGrad = mCtx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.7);
+  oceanGrad.addColorStop(0, '#0a1628');
+  oceanGrad.addColorStop(0.5, '#071020');
+  oceanGrad.addColorStop(1, '#040a14');
+  mCtx.fillStyle = oceanGrad;
+  mCtx.fillRect(0, 0, W, H);
+
+  // Draw temperature layer if on
+  if (state.layers.temp) drawTempLayer();
+
+  // Draw land masses (stylized Europe/Mediterranean)
+  drawLand();
+
+  // Grid lines (lat/lon)
+  drawGrid();
+}
+
+function drawTempLayer() {
+  const W = mapCanvas.width, H = mapCanvas.height;
+  const step = 12;
+  for (let px = 0; px < W; px += step) {
+    for (let py = 0; py < H; py += step) {
+      const { lon, lat } = xyToLonLat(px + step/2, py + step/2);
+      const { temp } = getWeather(parseFloat(lon), parseFloat(lat), state.step);
+      const t = (temp + 10) / 55;
+      mCtx.fillStyle = tempColor(t, state.opacity * 0.5);
+      mCtx.fillRect(px, py, step, step);
+    }
+  }
+}
+
+function tempColor(t, alpha) {
+  const colors = [
+    [10, 20, 80], [30, 100, 200], [30, 144, 255],
+    [100, 200, 255], [255, 255, 200], [255, 180, 60], [220, 60, 20]
+  ];
+  const n = colors.length - 1;
+  const i = Math.min(Math.floor(t * n), n - 1);
+  const f = t * n - i;
+  const c0 = colors[i], c1 = colors[Math.min(i+1, n)];
+  const r = Math.round(c0[0] + (c1[0]-c0[0])*f);
+  const g = Math.round(c0[1] + (c1[1]-c0[1])*f);
+  const b = Math.round(c0[2] + (c1[2]-c0[2])*f);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+const LAND_POLYS = [
+  // Western Europe / Iberian
+  [[-10,44],[-9,43.7],[-8,43.5],[-4,43.6],[-1.7,43.4],[-1.8,44.5],[-3,44.8],[-8.5,44],[-9.5,43.9],[-10,44]],
+  [[-9.3,38.7],[-8.6,37.1],[-7,37],[-5.5,36],[-5.3,36.2],[-4,36.7],[-3,36.7],[-1.5,37.5],[0,38],[0.5,40],[0,40.5],[-1,41],[-2,43],[-4,43.6],[-6,43.3],[-8,43.5],[-9,43.7],[-9.3,38.7]],
+  // France/Italy
+  [[-1.8,43.4],[3,43.3],[4.5,43.4],[7,43.8],[8,44.4],[9,44.1],[10,44],[11,43.8],[12,43.5],[13,43.6],[14,40.2],[15,40.8],[15.5,38],[15.8,38.2],[16.5,37.8],[15,36.8],[13,37.6],[12,37.5],[11,38],[10.5,37.3],[10,36.9],[9.5,37.1],[8.5,39],[8,40.5],[9,41],[9.5,41.8],[8,43.8],[7,43.5],[6,43.1],[4.2,43.4],[3,43.3],[1,42.5],[0,42.5],[-1.8,43.4]],
+  // Balkans/Croatia
+  [[13.5,45.5],[14,45.8],[16,46.5],[18,46],[19,46],[20,46],[21,42],[22,41.5],[20.5,40],[19.5,41.5],[18.5,42],[17,43],[16,43.5],[14.5,44.5],[13.5,45.5]],
+  // Greek peninsula
+  [[20,42],[21,41],[23,41],[24,41.5],[24.5,40.8],[26,41],[26.5,40],[25.5,39.5],[24,38],[23,36.8],[22,36.5],[21.5,37],[20.5,37.5],[20,39],[20,41],[20,42]],
+  // Turkey (partial)
+  [[26,42],[27,41.5],[28,40.7],[30,40.5],[32,37],[35,37],[36,36.5],[36,37.5],[35,38.5],[33,37],[31,37],[29,38],[28,39.5],[27,41],[26,42]],
+  // North Africa (partial)
+  [[-6,35.8],[-1,35.2],[2,37],[5,36.9],[8,37.2],[10,37.4],[11,37.3],[13,33],[10,30],[5,30],[-2,32],[-5,34],[-6,35.8]],
+  // Corsica
+  [[8.6,42.4],[9.5,41.4],[9.6,41.8],[9.2,42.6],[8.6,42.4]],
+  // Sardinia
+  [[8.2,39.1],[9.5,39],[9.8,40.5],[8.7,41],[8.2,40.4],[8.2,39.1]],
+  // Sicily
+  [[12.3,37.9],[15.1,37],[15.5,37.9],[15,38.1],[13.5,38.2],[12.3,37.9]],
+];
+
+function drawLand() {
+  LAND_POLYS.forEach(poly => {
+    mCtx.beginPath();
+    poly.forEach(([lon, lat], i) => {
+      const { x, y } = lonLatToXY(lon, lat);
+      i === 0 ? mCtx.moveTo(x, y) : mCtx.lineTo(x, y);
+    });
+    mCtx.closePath();
+    const landGrad = mCtx.createLinearGradient(0, 0, mapCanvas.width, mapCanvas.height);
+    landGrad.addColorStop(0, '#1a2535');
+    landGrad.addColorStop(1, '#131c2b');
+    mCtx.fillStyle = landGrad;
+    mCtx.fill();
+    mCtx.strokeStyle = 'rgba(64,180,255,0.15)';
+    mCtx.lineWidth = 0.8;
+    mCtx.stroke();
+  });
+}
+
+function drawGrid() {
+  mCtx.strokeStyle = 'rgba(64,180,255,0.06)';
+  mCtx.lineWidth = 0.5;
+  for (let lon = -10; lon <= 45; lon += 5) {
+    mCtx.beginPath();
+    for (let lat = 25; lat <= 55; lat += 0.5) {
+      const { x, y } = lonLatToXY(lon, lat);
+      lat === 25 ? mCtx.moveTo(x, y) : mCtx.lineTo(x, y);
+    }
+    mCtx.stroke();
+  }
+  for (let lat = 25; lat <= 55; lat += 5) {
+    mCtx.beginPath();
+    for (let lon = -10; lon <= 45; lon += 0.5) {
+      const { x, y } = lonLatToXY(lon, lat);
+      lon === -10 ? mCtx.moveTo(x, y) : mCtx.lineTo(x, y);
+    }
+    mCtx.stroke();
+  }
+}
+
+// ─── Precipitation Heatmap ───────────────────
+function drawPrecip() {
+  if (!state.layers.precip) return;
+  const W = overlayCanvas.width, H = overlayCanvas.height;
+  const step = 10;
+  for (let px = 0; px < W; px += step) {
+    for (let py = 0; py < H; py += step) {
+      const { lon, lat } = xyToLonLat(px + step/2, py + step/2);
+      const { precip } = getWeather(parseFloat(lon), parseFloat(lat), state.step);
+      if (precip < 0.5) continue;
+      const t = Math.min(precip / 50, 1);
+      oCtx.fillStyle = precipColor(t, state.opacity * 0.75);
+      oCtx.fillRect(px, py, step, step);
+    }
+  }
+
+  // Gaussian blur using multiple passes (CSS filter)
+  // We blur via multiple offset renders for a soft look
+}
+
+function precipColor(t, alpha) {
+  const colors = [
+    [0, 80, 200, 0], [0, 120, 255, 0.3], [0, 200, 200, 0.5],
+    [0, 255, 180, 0.7], [255, 140, 0, 0.85], [255, 50, 50, 1.0]
+  ];
+  const n = colors.length - 1;
+  const i = Math.min(Math.floor(t * n), n - 1);
+  const f = t * n - i;
+  const c0 = colors[i], c1 = colors[Math.min(i+1, n)];
+  const r = Math.round(c0[0] + (c1[0]-c0[0])*f);
+  const g = Math.round(c0[1] + (c1[1]-c0[1])*f);
+  const b = Math.round(c0[2] + (c1[2]-c0[2])*f);
+  const a = (c0[3] + (c1[3]-c0[3])*f) * alpha;
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+// ─── Pressure Isobars ────────────────────────
+function drawPressure() {
+  if (!state.layers.pressure) return;
+  const W = overlayCanvas.width, H = overlayCanvas.height;
+  const isoLevels = [980, 990, 1000, 1005, 1010, 1015, 1020, 1025];
+
+  // Marching squares lite: just draw contours at sampled points
+  const res = 8;
+  const cols = Math.ceil(W / res), rows = Math.ceil(H / res);
+  const field = [];
+
+  for (let r = 0; r <= rows; r++) {
+    field[r] = [];
+    for (let c = 0; c <= cols; c++) {
+      const { lon, lat } = xyToLonLat(c * res, r * res);
+      field[r][c] = getWeather(parseFloat(lon), parseFloat(lat), state.step).pressure;
+    }
+  }
+
+  isoLevels.forEach(level => {
+    oCtx.beginPath();
+    let segments = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const tl = field[r][c], tr = field[r][c+1] || tl;
+        const bl = field[r+1]?.[c] || tl, br = field[r+1]?.[c+1] || tl;
+        // Simple linear interpolation edge crossings
+        const edges = [];
+        if ((tl < level) !== (tr < level)) {
+          const t = (level - tl) / (tr - tl);
+          edges.push({ x: (c + t) * res, y: r * res });
+        }
+        if ((tr < level) !== (br < level)) {
+          const t = (level - tr) / (br - tr);
+          edges.push({ x: (c+1) * res, y: (r + t) * res });
+        }
+        if ((bl < level) !== (br < level)) {
+          const t = (level - bl) / (br - bl);
+          edges.push({ x: (c + t) * res, y: (r+1) * res });
+        }
+        if ((tl < level) !== (bl < level)) {
+          const t = (level - tl) / (bl - tl);
+          edges.push({ x: c * res, y: (r + t) * res });
+        }
+        if (edges.length === 2) {
+          segments.push(edges);
+        }
+      }
+    }
+    const isLow = level < 1000;
+    oCtx.strokeStyle = isLow
+      ? `rgba(255,100,100,${state.opacity * 0.5})`
+      : `rgba(255,207,64,${state.opacity * 0.4})`;
+    oCtx.lineWidth = level % 10 === 0 ? 1.5 : 0.8;
+    oCtx.setLineDash(level % 20 === 0 ? [] : [4, 4]);
+    segments.forEach(([a, b]) => {
+      oCtx.moveTo(a.x, a.y);
+      oCtx.lineTo(b.x, b.y);
+    });
+    oCtx.stroke();
+    oCtx.setLineDash([]);
+
+    // Label some isobars
+    if (level % 10 === 0 && segments.length > 5) {
+      const mid = segments[Math.floor(segments.length / 2)];
+      if (mid) {
+        oCtx.font = `9px Share Tech Mono`;
+        oCtx.fillStyle = isLow ? 'rgba(255,100,100,0.7)' : 'rgba(255,207,64,0.7)';
+        oCtx.fillText(level + '', mid[0].x + 2, mid[0].y - 2);
+      }
+    }
+  });
+}
+
+// ─── Wind Particles ──────────────────────────
+function generateParticles() {
+  const W = windCanvas.width, H = windCanvas.height;
+  const count = Math.floor((W * H) / 3000);
+  state.particles = Array.from({ length: count }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    age: Math.random() * 60,
+    maxAge: 40 + Math.random() * 40,
+    speed: 0,
+  }));
+}
+
+function updateParticles() {
+  if (!state.layers.wind) return;
+  const W = windCanvas.width, H = windCanvas.height;
+  wCtx.clearRect(0, 0, W, H);
+  // Fade trails
+  wCtx.globalAlpha = 0.94;
+  wCtx.globalCompositeOperation = 'destination-in';
+  wCtx.fillStyle = 'rgba(0,0,0,0.94)';
+  wCtx.fillRect(0, 0, W, H);
+  wCtx.globalAlpha = 1;
+  wCtx.globalCompositeOperation = 'source-over';
+
+  state.particles.forEach(p => {
+    p.age++;
+    if (p.age > p.maxAge) {
+      p.x = Math.random() * W;
+      p.y = Math.random() * H;
+      p.age = 0;
+      p.maxAge = 40 + Math.random() * 40;
+    }
+
+    const { lon, lat } = xyToLonLat(p.x, p.y);
+    const { wind, windDir } = getWeather(parseFloat(lon), parseFloat(lat), state.step);
+    const spd = wind / 50;
+    const vx = Math.cos(windDir) * spd * 2.5;
+    const vy = Math.sin(windDir) * spd * 2.5;
+
+    const nx = p.x + vx, ny = p.y + vy;
+    const life = 1 - p.age / p.maxAge;
+
+    // Color by speed
+    let r = 64, g = 180, b = 255;
+    if (wind > 25) { r = 255; g = 207; b = 64; }
+    if (wind > 40) { r = 255; g = 60; b = 50; }
+
+    wCtx.beginPath();
+    wCtx.moveTo(p.x, p.y);
+    wCtx.lineTo(nx, ny);
+    wCtx.strokeStyle = `rgba(${r},${g},${b},${life * state.opacity * 0.85})`;
+    wCtx.lineWidth = Math.max(0.3, spd * 2);
+    wCtx.stroke();
+
+    // Dot at head
+    wCtx.beginPath();
+    wCtx.arc(nx, ny, Math.max(0.5, spd * 1.5), 0, Math.PI * 2);
+    wCtx.fillStyle = `rgba(${r},${g},${b},${life * state.opacity * 0.6})`;
+    wCtx.fill();
+
+    p.x = nx; p.y = ny;
+    if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) {
+      p.x = Math.random() * W; p.y = Math.random() * H; p.age = 0;
+    }
+  });
+}
+
+// ─── Overlay Draw ────────────────────────────
+function drawOverlay() {
+  const W = overlayCanvas.width, H = overlayCanvas.height;
+  oCtx.clearRect(0, 0, W, H);
+
+  // Apply filter for soft precip
+  overlayCanvas.style.filter = state.layers.precip ? 'blur(4px)' : 'none';
+
+  drawPrecip();
+  overlayCanvas.style.filter = 'none'; // reset after precip
+
+  drawPressure();
+
+  // Draw city labels
+  drawCities();
+
+  // Cursor crosshair
+  if (state.mouseX > 0 && state.mouseY > 0) drawCrosshair();
+
+  // Storm system marker
+  const t = state.step / 48;
+  const sLon = -5 + t * 40, sLat = 42 + Math.sin(t * Math.PI) * 5;
+  drawStormMarker(sLon, sLat);
+}
+
+const CITIES = [
+  { name: 'Split', lon: 16.44, lat: 43.51 },
+  { name: 'Zadar', lon: 15.23, lat: 44.12 },
+  { name: 'Rome', lon: 12.50, lat: 41.90 },
+  { name: 'Athens', lon: 23.73, lat: 37.98 },
+  { name: 'Istanbul', lon: 28.95, lat: 41.01 },
+  { name: 'Algiers', lon: 3.04, lat: 36.74 },
+  { name: 'Barcelona', lon: 2.15, lat: 41.39 },
+  { name: 'Marseille', lon: 5.37, lat: 43.30 },
+  { name: 'Sarajevo', lon: 18.42, lat: 43.84 },
+  { name: 'Vienna', lon: 16.37, lat: 48.21 },
+];
+
+function drawCities() {
+  oCtx.font = '10px Exo 2, sans-serif';
+  oCtx.textBaseline = 'middle';
+  CITIES.forEach(city => {
+    const { x, y } = lonLatToXY(city.lon, city.lat);
+    oCtx.beginPath();
+    oCtx.arc(x, y, 2, 0, Math.PI * 2);
+    oCtx.fillStyle = 'rgba(205,228,247,0.7)';
+    oCtx.fill();
+    oCtx.fillStyle = 'rgba(205,228,247,0.55)';
+    oCtx.fillText(city.name, x + 5, y);
+  });
+}
+
+function drawCrosshair() {
+  const x = state.mouseX, y = state.mouseY;
+  oCtx.strokeStyle = 'rgba(64,180,255,0.4)';
+  oCtx.lineWidth = 0.5;
+  oCtx.setLineDash([4, 4]);
+  oCtx.beginPath(); oCtx.moveTo(x, 0); oCtx.lineTo(x, overlayCanvas.height); oCtx.stroke();
+  oCtx.beginPath(); oCtx.moveTo(0, y); oCtx.lineTo(overlayCanvas.width, y); oCtx.stroke();
+  oCtx.setLineDash([]);
+}
+
+function drawStormMarker(lon, lat) {
+  const { x, y } = lonLatToXY(lon, lat);
+  const { wind } = getWeather(lon, lat, state.step);
+  const time = Date.now() / 1000;
+
+  // Pulsing rings
+  for (let r = 1; r <= 3; r++) {
+    const radius = 20 + r * 14 + Math.sin(time * 2 + r) * 5;
+    const alpha = 0.3 / r * state.opacity;
+    oCtx.beginPath();
+    oCtx.arc(x, y, radius, 0, Math.PI * 2);
+    oCtx.strokeStyle = `rgba(255,60,60,${alpha})`;
+    oCtx.lineWidth = 1;
+    oCtx.stroke();
+  }
+  // Core
+  oCtx.beginPath();
+  oCtx.arc(x, y, 8, 0, Math.PI * 2);
+  oCtx.fillStyle = 'rgba(255,50,80,0.6)';
+  oCtx.fill();
+  oCtx.strokeStyle = '#ff3b5c';
+  oCtx.lineWidth = 1.5;
+  oCtx.stroke();
+  // Label
+  oCtx.font = 'bold 10px Share Tech Mono';
+  oCtx.fillStyle = '#ff3b5c';
+  oCtx.fillText(`L ${Math.round(965 + state.step * 0.5)}hPa`, x + 12, y - 10);
+}
+
+// ─── Animation Loop ───────────────────────────
+let lastFrame = 0;
+function loop(ts) {
+  state.animFrame = requestAnimationFrame(loop);
+  const dt = ts - lastFrame;
+  if (dt < 1000 / 60) return;
+  lastFrame = ts;
+
+  if (state.playing) {
+    if ((ts % (1000 / state.speed)) < 20) {
+      state.step = (state.step + 1) % state.totalSteps;
+      updateTimeline();
+      drawMap();
+    }
+  }
+
+  updateParticles();
+  drawOverlay();
+  updateGauges();
+
+  // Auto-update sim
+  if (Date.now() - state.lastAutoUpdate > state.autoUpdateInterval) {
+    simulateAutoUpdate();
+  }
+}
+
+// ─── Timeline ────────────────────────────────
+const TICKS = ['00Z','06Z','12Z','18Z','24Z','30Z','36Z','42Z','48Z'];
+function buildTimeline() {
+  const container = document.getElementById('scrubberTicks');
+  container.innerHTML = TICKS.map((t, i) => `<span class="scrubber-tick" id="tick${i}">${t}</span>`).join('');
+}
+
+function updateTimeline() {
+  const pct = (state.step / (state.totalSteps - 1)) * 100;
+  document.getElementById('scrubberFill').style.width = pct + '%';
+  document.getElementById('scrubberThumb').style.left = pct + '%';
+
+  const d = new Date(state.baseTime.getTime() + state.step * 3600 * 1000);
+  const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const dateStr = `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const timeStr = `${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')} UTC`;
+  document.getElementById('timeDisplay').textContent = `${dateStr} — ${timeStr}`;
+  document.getElementById('validTime').innerHTML = `VALID: <b>${d.getUTCDate()} APRIL 2026 ${String(d.getUTCHours()).padStart(2,'0')}:00Z</b>`;
+
+  TICKS.forEach((_, i) => {
+    const el = document.getElementById('tick' + i);
+    if (el) el.classList.toggle('active', Math.abs(state.step - i * 6) < 3);
+  });
+}
+
+function handleScrubClick(e) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width;
+  state.step = Math.round(pct * (state.totalSteps - 1));
+  updateTimeline();
+  drawMap();
+}
+
+// ─── Controls ────────────────────────────────
+function togglePlay() {
+  state.playing = !state.playing;
+  const btn = document.getElementById('playBtn');
+  btn.textContent = state.playing ? '⏸' : '▶';
+  btn.classList.toggle('active', state.playing);
+}
+
+function stepTime(dir) {
+  state.step = Math.max(0, Math.min(state.totalSteps - 1, state.step + dir));
+  updateTimeline(); drawMap();
+}
+
+const SPEEDS = [0.5, 1, 2, 4, 8];
+let speedIdx = 1;
+function cycleSpeed() {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  state.speed = SPEEDS[speedIdx];
+  document.getElementById('speedLabel').textContent = state.speed + '×';
+}
+
+function toggleLayer(name) {
+  state.layers[name] = !state.layers[name];
+  document.getElementById('toggle-' + name).classList.toggle('on', state.layers[name]);
+  drawMap();
+}
+
+function setOpacity(v) {
+  state.opacity = parseFloat(v);
+  document.getElementById('opacityVal').textContent = parseFloat(v).toFixed(2);
+}
+
+function switchModel(m) {
+  state.model = m;
+  const labels = { gfs: 'GFS-0.25°', ecmwf: 'ECMWF-0.1°', icon: 'ICON-D2', nam: 'NAM-3KM', hrrr: 'HRRR-3KM' };
+  document.getElementById('modelTag').textContent = 'MODEL: ' + (labels[m] || m.toUpperCase());
+  triggerRefresh();
+}
+
+function triggerRefresh() {
+  const btn = document.getElementById('refreshBtn');
+  btn.textContent = '↻ LOADING';
+  btn.classList.add('spinning');
+  showFlash('FETCHING LATEST MODEL RUN...');
+  setTimeout(() => {
+    btn.textContent = '↻ REFRESH';
+    btn.classList.remove('spinning');
+    showFlash('MODEL DATA UPDATED');
+  }, 1500);
+}
+
+function simulateAutoUpdate() {
+  state.lastAutoUpdate = Date.now();
+  showFlash('AUTO-UPDATE: NEW MODEL RUN AVAILABLE');
+  const runHours = ['00Z', '06Z', '12Z', '18Z'];
+  const h = runHours[Math.floor(Date.now() / 1000) % 4];
+  document.getElementById('runTime').textContent = h + ' (UTC)';
+}
+
+function showFlash(msg) {
+  const f = document.getElementById('updateFlash');
+  f.textContent = '⟳ ' + msg;
+  f.classList.add('show');
+  setTimeout(() => f.classList.remove('show'), 2500);
+}
+
+// ─── Mouse Interaction ────────────────────────
+overlayCanvas.addEventListener('mousemove', e => {
+  state.mouseX = e.clientX; state.mouseY = e.clientY;
+  const { lon, lat } = xyToLonLat(e.clientX, e.clientY);
+  const w = getWeather(parseFloat(lon), parseFloat(lat), state.step);
+
+  // Readout
+  const windClass = w.wind > 25 ? 'warn' : w.wind > 40 ? 'danger' : '';
+  document.getElementById('r-wind').textContent = w.wind.toFixed(1) + ' m/s';
+  document.getElementById('r-wind').className = 'readout-val ' + windClass;
+  document.getElementById('r-precip').textContent = w.precip.toFixed(1) + ' mm/hr';
+  document.getElementById('r-temp').textContent = w.temp.toFixed(1) + '°C';
+  document.getElementById('r-pressure').textContent = w.pressure.toFixed(0) + ' hPa';
+  document.getElementById('cursorCoord').textContent = `${lat}°N  ${lon}°E`;
+
+  // Tooltip
+  const tt = document.getElementById('mapTooltip');
+  tt.style.display = 'block';
+  tt.style.left = (e.clientX + 16) + 'px';
+  tt.style.top = (e.clientY - 60) + 'px';
+  document.getElementById('tt-coord').textContent = `${lat}°N  ${lon}°E`;
+  document.getElementById('tt-wind').textContent = w.wind.toFixed(1) + ' m/s';
+  document.getElementById('tt-precip').textContent = w.precip.toFixed(2) + ' mm/hr';
+  document.getElementById('tt-temp').textContent = w.temp.toFixed(1) + '°C';
+  document.getElementById('tt-pres').textContent = w.pressure.toFixed(0) + ' hPa';
+
+  if (w.wind > 25) document.getElementById('tt-wind').className = 'tooltip-val hot';
+  else document.getElementById('tt-wind').className = 'tooltip-val';
+});
+
+overlayCanvas.addEventListener('mouseleave', () => {
+  state.mouseX = -1; state.mouseY = -1;
+  document.getElementById('mapTooltip').style.display = 'none';
+  document.getElementById('cursorCoord').textContent = 'Move cursor over map';
+});
+
+// Pan & Zoom
+overlayCanvas.addEventListener('mousedown', e => { state.dragging = true; state.lastDragX = e.clientX; state.lastDragY = e.clientY; });
+overlayCanvas.addEventListener('mouseup', () => { state.dragging = false; });
+overlayCanvas.addEventListener('mousemove', e => {
+  if (!state.dragging) return;
+  state.panX += e.clientX - state.lastDragX;
+  state.panY += e.clientY - state.lastDragY;
+  state.lastDragX = e.clientX; state.lastDragY = e.clientY;
+  drawMap();
+});
+overlayCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const delta = e.deltaY > 0 ? 0.9 : 1.1;
+  state.zoom = Math.max(0.5, Math.min(8, state.zoom * delta));
+  drawMap(); generateParticles();
+}, { passive: false });
+
+// ─── Gauges ───────────────────────────────────
+function updateGauges() {
+  // Sample center of map
+  const { lon, lat } = xyToLonLat(mapCanvas.width / 2, mapCanvas.height / 2);
+  const w = getWeather(parseFloat(lon), parseFloat(lat), state.step);
+
+  const windPct = Math.min(w.wind / 50 * 100, 100);
+  const precipPct = Math.min(w.precip / 50 * 100, 100);
+  const tempPct = Math.min((w.temp + 20) / 60 * 100, 100);
+  const presPct = Math.min((w.pressure - 950) / 80 * 100, 100);
+
+  document.getElementById('g-wind').style.width = windPct + '%';
+  document.getElementById('g-precip').style.width = precipPct + '%';
+  document.getElementById('g-temp').style.width = tempPct + '%';
+  document.getElementById('g-pres').style.width = presPct + '%';
+
+  document.getElementById('gn-wind').textContent = Math.round(w.wind);
+  document.getElementById('gn-precip').textContent = Math.round(w.precip);
+  document.getElementById('gn-temp').textContent = Math.round(w.temp) + '°';
+  document.getElementById('gn-pres').textContent = Math.round(w.pressure);
+}
+
+// ─── Init ────────────────────────────────────
+function init() {
+  const statuses = [
+    'LOADING WEATHER MODEL DATA...',
+    'GENERATING TERRAIN TILES...',
+    'INITIALIZING PARTICLE ENGINE...',
+    'CALIBRATING ISOBAR RENDERER...',
+    'CONNECTING TO MOCK API...',
+    'READY.'
+  ];
+  const statusEl = document.getElementById('loadingStatus');
+  let i = 0;
+
+  function nextStatus() {
+    if (i < statuses.length) {
+      statusEl.textContent = statuses[i++];
+      setTimeout(nextStatus, 350);
+    } else {
+      launch();
+    }
+  }
+
+  function launch() {
+    try {
+      // Size canvases first, before any drawing
+      [mapCanvas, windCanvas, overlayCanvas].forEach(c => {
+        c.width = window.innerWidth;
+        c.height = window.innerHeight;
+      });
+      state.zoom = 1; state.panX = 0; state.panY = 0;
+
+      generateParticles();
+      buildTimeline();
+      updateTimeline();
+      drawMap();
+
+      const overlay = document.getElementById('loadingOverlay');
+      overlay.classList.add('hidden');
+      setTimeout(() => { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }, 600);
+
+      requestAnimationFrame(loop);
+    } catch(e) {
+      document.getElementById('loadingStatus').textContent = 'ERROR: ' + e.message;
+      console.error(e);
+    }
+  }
+
+  nextStatus();
+}
+
+function resize() {
+  [mapCanvas, windCanvas, overlayCanvas].forEach(c => {
+    c.width = window.innerWidth;
+    c.height = window.innerHeight;
+  });
+  drawMap();
+  generateParticles();
+}
+
+window.addEventListener('resize', resize);
+init();
+</script>
+</body>
+</html>
